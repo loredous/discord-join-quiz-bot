@@ -1,11 +1,12 @@
 import datetime
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
+from discord import Forbidden
 
 import state_store
-from quiz import Quiz, QuizeeList
+from quiz import Quiz, QuizeeList, QuizLogger
 
 
 def test_quizeelist_save_and_load_round_trip(tmp_path: Path) -> None:
@@ -109,3 +110,39 @@ async def test_requiz_member_skips_duplicate_role_when_moderator_role_matches_ba
     await quiz.requiz_member(member, guild)
 
     member.remove_roles.assert_awaited_once_with(success_role, banish_role)
+
+
+@pytest.mark.asyncio
+async def test_quiz_continues_when_audit_send_is_forbidden(quiz_config_file: Path, caplog: pytest.LogCaptureFixture) -> None:
+    quiz = Quiz(str(quiz_config_file), MagicMock())
+    thread = AsyncMock()
+    base = MagicMock()
+    base.create_thread = AsyncMock(return_value=thread)
+    audit = MagicMock(id=2)
+    audit.send = AsyncMock(side_effect=Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Permissions"))
+    guild = MagicMock(id=111)
+    guild.get_channel.side_effect = {1: base, 2: audit}.__getitem__
+    member = MagicMock(id=222, mention="<@222>")
+
+    await quiz.start_quiz(member, guild)
+
+    audit.send.assert_awaited_once()
+    assert "audit channel 2" in caplog.text
+    assert "Missing Permissions" in caplog.text
+    thread.send.assert_any_await("Hello <@222>")
+    thread.send.assert_any_await(content="Do you agree?", view=ANY)
+
+
+@pytest.mark.asyncio
+async def test_audit_sends_action_embed(quiz_config_file: Path) -> None:
+    quiz = Quiz(str(quiz_config_file), MagicMock())
+    guild = MagicMock()
+    channel = guild.get_channel.return_value
+    channel.send = AsyncMock()
+
+    await QuizLogger(quiz.config.quizzes[0], guild).send_audit("Quiz started")
+
+    channel.send.assert_awaited_once()
+    embed = channel.send.await_args.kwargs["embed"]
+    assert embed.title == "QuizBot Audit"
+    assert embed.fields[0].value == "Quiz started"
