@@ -52,7 +52,10 @@ class QuizLogger:
         if self.channel:
             embed = discord.Embed(title="QuizBot Audit")
             embed.add_field(name="Action", value=message)
-            await self.channel.send(embed=embed)
+            try:
+                await self.channel.send(embed=embed)
+            except Forbidden as ex:
+                logger.error(f'Insufficient permissions to send to audit channel {self.channel.id}: {ex}')
 
     async def send_metrics(self, metrics: dict):
         if self.channel:
